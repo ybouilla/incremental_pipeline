@@ -1,11 +1,12 @@
-PRAGMA recursive_triggers = ON;
+-- PostgreSQL dialect (same results as app/transformation.py).
+-- Run: psql -v ON_ERROR_STOP=1 -h <host> -U <user> -d licenses_db -f app/sql/req.sql
 
 -- changed_clean: if a license has several changes on the same day, keep the one with the highest id. This assumes ids increase in event order.
 -- initial_state: turns each creation row into a state row, with id = -1 so it sorts before any real change.
 -- filtered_initial: drops the creation row when a change happened on the same day, so the change wins.
 -- states: the union of 1 and 3, giving each license’s timeline.
 -- states_dedup: dedups again by (license, date). This is redundant, because steps 1 and 3 already guarantee one row per (license, date).
--- calendar: a recursive CTE that generates every day from the first event to the last.
+-- calendar: generate_series gives every day from the first event to the last.
 -- 7–8. grid: every (day, license) pair from the license’s creation day on.
 -- joined / daily_states: forward fill, giving each license’s state on every day.
 -- 10–11. Counts and price per (day, type):
@@ -15,7 +16,7 @@ PRAGMA recursive_triggers = ON;
 -- 12–13. Full (day × type) grid: missing combinations get 0 (COALESCE).
 -- Daily diffs: LAG gives the change from the previous day. The first day is set to 0.
 
-WITH RECURSIVE
+WITH
 
 -- 1. Clean changes (keep last per license_id + date)
 changed_clean AS (
@@ -25,9 +26,9 @@ changed_clean AS (
                ROW_NUMBER() OVER (
                    PARTITION BY license_id, date
                    ORDER BY id DESC
-               ) rn
+               ) AS rn
         FROM license_changes
-    )
+    ) ranked_changes
     WHERE rn = 1
 ),
 
@@ -35,7 +36,7 @@ changed_clean AS (
 initial_state AS (
     SELECT
         id AS license_id,
-        date(creation_date) AS date,
+        creation_date::date AS date,
         renewable,
         price,
         type,
@@ -48,16 +49,16 @@ filtered_initial AS (
     SELECT *
     FROM initial_state i
     WHERE NOT EXISTS (
-        SELECT id
+        SELECT 1
         FROM changed_clean c
         WHERE c.license_id = i.license_id
-          AND date(c.date) = i.date
+          AND c.date::date = i.date
     )
 ),
 
 -- 4. Unified states
 states AS (
-    SELECT license_id, date(date) AS date, renewable, price, type, id FROM changed_clean
+    SELECT c.license_id, c.date::date AS date, c.renewable, c.price, c.type, c.id FROM changed_clean c
     UNION ALL
     SELECT license_id, date, renewable, price, type, id FROM filtered_initial
 ),
@@ -70,9 +71,9 @@ states_dedup AS (
                ROW_NUMBER() OVER (
                    PARTITION BY license_id, date
                    ORDER BY id DESC
-               ) rn
+               ) AS rn
         FROM states
-    )
+    ) ranked_states
     WHERE rn = 1
 ),
 
@@ -81,17 +82,15 @@ date_bounds AS (
     SELECT MIN(date) AS min_date, MAX(date) AS max_date FROM states_dedup
 ),
 
-calendar(date) AS (
-    SELECT min_date FROM date_bounds
-    UNION ALL
-    SELECT date(date, '+1 day')
-    FROM calendar, date_bounds
-    WHERE date < max_date
+calendar AS (
+    SELECT d::date AS date
+    FROM date_bounds,
+         generate_series(min_date, max_date, interval '1 day') AS d
 ),
 
 -- 7. Licenses with creation date
 licenses AS (
-    SELECT id AS license_id, date(creation_date) AS creation_date
+    SELECT id AS license_id, creation_date::date AS creation_date
     FROM initial_licenses
 ),
 
@@ -116,7 +115,7 @@ joined AS (
         ROW_NUMBER() OVER (
             PARTITION BY g.license_id, g.date
             ORDER BY s.date DESC, s.id DESC
-        ) rn
+        ) AS rn
     FROM grid g
     LEFT JOIN states_dedup s
         ON s.license_id = g.license_id
@@ -140,8 +139,8 @@ counts AS (
     SELECT
         date,
         type,
-        SUM(CASE WHEN renewable = 1 THEN 1 ELSE 0 END) AS active_license_count,
-        SUM(CASE WHEN renewable = 0 THEN 1 ELSE 0 END) AS inactive_license_count
+        SUM(CASE WHEN renewable THEN 1 ELSE 0 END) AS active_license_count,
+        SUM(CASE WHEN NOT renewable THEN 1 ELSE 0 END) AS inactive_license_count
     FROM daily_states
     GROUP BY date, type
 ),
@@ -151,7 +150,7 @@ price AS (
     SELECT
         date,
         type,
-        SUM(CASE WHEN renewable = 1 THEN price ELSE 0 END) AS active_license_price
+        SUM(CASE WHEN renewable THEN price ELSE 0 END) AS active_license_price
     FROM daily_states
     GROUP BY date, type
 ),

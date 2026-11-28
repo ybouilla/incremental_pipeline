@@ -84,7 +84,11 @@ SQL queries are stored in the `app/sql` folder.
 Process:
 - `create.sql` creates the source tables (`initial_licenses`, `license_changes`, each with an `ingested_at` arrival timestamp). It can be run alone with `uv run python -m app.create_db`.
 - The python script `app/add_database.py` loads the generated csv files into these tables (it also runs `create.sql` first): `uv run python -m app.add_database`. Rows are upserted: new or changed rows get a new `ingested_at`, unchanged rows keep theirs. Use `--full-refresh` to empty the tables before loading.
-- `req.sql` (SQL query) mimics the behaviour of `transformation.py`. It is written in the **SQLite** dialect: it gives the same results as `transformation.py` on SQLite, but it does not run on PostgreSQL yet (the `pipeline` Docker mode prints the errors and continues, since `psql` exits with code 0).
+- `req.sql` (SQL query, PostgreSQL dialect) mimics the behaviour of `transformation.py` and gives the same results. To run it and save the result as csv:
+  ```shell
+  psql -v ON_ERROR_STOP=1 -h localhost -U myuser -d licenses_db --csv -f app/sql/req.sql -o app/csv/transformed_sql.csv
+  ```
+  The `pipeline` Docker mode runs it the same way, so a SQL error stops the pipeline.
 
 ## 4. Industrialisation through Docker
 
@@ -120,7 +124,7 @@ An entrypoint file (`entrypoint.sh`, selected with the `MODE` variable) executes
 - sql database creation (PostgreSQL)
 - data storage in database
 - data transformation (python)
-- data transformation (SQL)
+- data transformation (SQL, saved to `app/csv/transformed_sql.csv`)
 
 Other modes: `test` (pytest), `test-dbt` and `dbt-pipeline` (dbt run and tests). The incremental pipeline has its own image (`Dockerfile.pip`, `entrypoint_pip.sh`, modes `incremental_pipeline` and `incremental_pipeline_backfill`).
 

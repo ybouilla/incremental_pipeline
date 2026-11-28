@@ -10,7 +10,7 @@ case "$MODE" in
   test-dbt)
     echo "Running test-dbt"
     echo "Initializing database..."
-    PGPASSWORD=my_password psql -h db -U myuser -d licenses_db -f /app/app/sql/create.sql
+    PGPASSWORD=my_password psql -v ON_ERROR_STOP=1 -h db -U myuser -d licenses_db -f /app/app/sql/create.sql
 
     echo "Adding to database..."
     python3 -m app.main_data_generation
@@ -25,7 +25,7 @@ case "$MODE" in
     echo "checks"
     ls -l /app/app/dbt
     echo "Initializing database..."
-    PGPASSWORD=my_password psql -h db -U myuser -d licenses_db -f /app/app/sql/create.sql
+    PGPASSWORD=my_password psql -v ON_ERROR_STOP=1 -h db -U myuser -d licenses_db -f /app/app/sql/create.sql
     echo "creating datasets"
     python3 -m app.main_data_generation
     echo "Adding to database..."
@@ -49,7 +49,7 @@ case "$MODE" in
     python3 -m app.validate_csv
 
     echo "Initializing database..."
-    PGPASSWORD=my_password psql -h db -U myuser -d licenses_db -f /app/app/sql/create.sql
+    PGPASSWORD=my_password psql -v ON_ERROR_STOP=1 -h db -U myuser -d licenses_db -f /app/app/sql/create.sql
 
     echo "Adding to database..."
     python3 -m app.add_database --db_host db
@@ -57,7 +57,8 @@ case "$MODE" in
     echo "Running transformations (through python/ pandas)..."
     python3 -m app.transformation
     echo "Running transformations (through SQL)..."
-    PGPASSWORD=my_password psql -h db -U myuser -d licenses_db -f /app/app/sql/req.sql
+    PGPASSWORD=my_password psql -v ON_ERROR_STOP=1 -h db -U myuser -d licenses_db --csv -f /app/app/sql/req.sql -o /app/app/csv/transformed_sql.csv
+    echo "SQL transformation saved to app/csv/transformed_sql.csv"
 
     echo "Done."
         ;;
