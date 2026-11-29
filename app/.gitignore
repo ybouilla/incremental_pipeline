@@ -1,0 +1,3 @@
+app/.venv
+app/states/state.db
+app/csv/*
